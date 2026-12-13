@@ -43,36 +43,73 @@ async function lookupLyrics(id,signal){
  if(lines.length<4)throw Error('EMPTY_LRC');
  lineMemory.set(id,lines);return lines;
 }
+// Keep dictionary parsing and tokenization off the UI thread. This worker
+// receives only text for the current song, never a local LRC or other files.
+function dictionaryService(){
+ const cdn='https://cdn.jsdelivr.net/npm/kuromoji@0.1.2/';
+ const init=async()=>{
+  importScripts(cdn+'build/kuromoji.js');
+  const builder=self.kuromoji.builder({dicPath:cdn+'dict/'});
+  if(builder.loader&&typeof builder.loader.loadArrayBuffer==='function'&&self.DecompressionStream){
+   builder.loader.loadArrayBuffer=function(file,done){
+    const key=file.split('/').pop();
+    if(!/^[a-zA-Z0-9_-]+\.dat\.gz$/.test(key)){done(new Error('Dictionary file'));return}
+    fetch(cdn+'dict/'+key,{cache:'force-cache',credentials:'omit'}).then(res=>{
+     if(!res.ok)throw new Error('Dictionary download');
+     return res.arrayBuffer();
+    }).then(buffer=>{
+     const data=new Uint8Array(buffer);
+     return data[0]===31&&data[1]===139?new Response(new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer():buffer;
+    }).then(buf=>{
+     if(!buf.byteLength||buf.byteLength>64000000)throw new Error('Dictionary data');
+     return buf;
+    }).then(buf=>done(null,buf),err=>done(err));
+   };
+  }
+  return new Promise((resolve,reject)=>builder.build((err,dic)=>err?reject(err):resolve(dic)));
+ };
+ let dict;
+ self.onmessage=async({data})=>{
+  const {key,lines}=data;
+  try{
+   if(!dict)dict=await init();
+   if(lines==null){postMessage({key,ready:true});return}
+   const converted=lines.map(line=>!line||!/[ぁ-ヿ一-龯]/.test(line)?'':spokenHangul(
+    dict.tokenize(line.replace(/昏い/g,'くらい').replace(/昏く/g,'くらく'))));
+   postMessage({key,converted});
+  }catch{postMessage({key,error:true})}
+ };
+}
 let japaneseParser=null;
 function getTokenizer(){
  if(japaneseParser)return japaneseParser;
- japaneseParser=new Promise((resolve,reject)=>{
-  const cdn='https://cdn.jsdelivr.net/npm/kuromoji@0.1.2/';
-  const load=()=>{
-   try{
-    const builder=window.kuromoji.builder({dicPath:cdn+'dict/'});
-    // Resolve each filename independently of how path.join treats URL schemes.
-    if(builder.loader&&typeof builder.loader.loadArrayBuffer==='function'&&window.DecompressionStream){
-     builder.loader.loadArrayBuffer=function(file,done){
-      const key=file.split('/').pop();
-      if(!/^[a-zA-Z0-9_-]+\.dat\.gz$/.test(key)){done(new Error('Dictionary file'));return}
-      fetch(cdn+'dict/'+key,{cache:'force-cache'}).then(res=>{
-       if(!res.ok)throw new Error(res.status);
-       return res.arrayBuffer()
-      }).then(b=>{
-       const head=new Uint8Array(b);
-       return head[0]===31&&head[1]===139?new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer():b;
-      }).then(b=>done(null,b),e=>done(e));
-     };
-    }
-    builder.build((err,dic)=>err?reject(err):resolve(dic));
-   }catch(e){reject(e)}
-  };
-  if(window.kuromoji)return load();
-  const script=document.createElement('script');
-  script.src=cdn+'build/kuromoji.js';script.crossOrigin='anonymous';script.async=true;
-  script.onload=load;script.onerror=()=>reject(Error('no dictionary'));document.head.append(script);
- }).catch(e=>{japaneseParser=null;throw e});
+ const pending=new Map();
+ let serial=0,worker,src;
+ const fail=()=>{
+  worker?.terminate();
+  if(src)URL.revokeObjectURL(src);
+  japaneseParser=null;
+  for(const task of pending.values()){clearTimeout(task.timeout);task.reject(new Error('Dictionary unavailable'))}
+  pending.clear();
+ };
+ try{
+  src=URL.createObjectURL(new Blob(['"use strict";\n',kanaToHangul.toString(),'\n',spokenHangul.toString(),'\n(',dictionaryService.toString(),')();'],{type:'text/javascript'}));
+  worker=new Worker(src);
+ }catch{fail();return Promise.reject(new Error('No dictionary worker'))}
+ const send=(lines=null)=>new Promise((resolve,reject)=>{
+  const key=++serial;
+  pending.set(key,{resolve,reject,timeout:setTimeout(fail,lines===null?26000:4500)});
+  worker.postMessage({key,lines});
+ });
+ worker.onerror=fail;
+ worker.onmessage=({data})=>{
+  const task=pending.get(data.key);
+  if(!task)return;
+  if(data.error){fail();return}
+  clearTimeout(task.timeout);pending.delete(data.key);
+  task.resolve(data.ready?{read:send}:data.converted);
+ };
+ japaneseParser=send();
  return japaneseParser;
 }
 const translationConfig={sourceLanguage:'ja',targetLanguage:'ko'};

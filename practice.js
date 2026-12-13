@@ -31,10 +31,9 @@ function openTrack(id,play=true){
  const original='https://www.youtube.com/watch?v='+(id==='08'?media.audio:song.video);
  const P=rehearsal={song,media,original,off:new AbortController(),player:null,rows:[],line:-1,follow:true,playing:false,position:0,duration:media?.duration||0,seek:false,
   seq:0,delay:0,mode:kinds[0][0],id:kinds[0][1],options:kinds,pron:read('pron',true),meaning:read('meaning',true),numbers:read('numbers',false)};
- if(media&&P.meaning&&window.Translator&&navigator.userActivation?.isActive){
-  translator(n=>{if(P===rehearsal&&!P.local&&P.meaning&&$('lineInfo'))info(P,'한국어 번역 준비 중 '+n+'%')}).catch(()=>{});
- }
- if(media&&P.pron)getTokenizer().catch(()=>{});
+ // A device language pack download needs its own explicit button. Avoid
+ // starting one in the click handler that opens a YouTube player.
+
  const side=(step,label)=>queue.length>1?'<button class="navSong" aria-label="'+label+'" data-step="'+step+'">'+icon('next',step===-1?'flip':'')+'</button>':'';
  const button=(name,label,active)=>'<button id="'+name+'" class="mode" aria-pressed="'+active+'">'+label+'</button>';
  let html='<header class="songBar"><button data-close aria-label="셋리스트로 돌아가기">'+icon('list')+'<span>셋리스트</span></button>'+
@@ -396,20 +395,21 @@ function drawRows(P){
  P.line=-1;sync(P);
 }
 async function pronounce(P){
- if(!P.rows.length||P.local||P.reading||P.rows.some(r=>r.hangul))return;
- P.reading=true;
+ const rows=P.rows;
+ if(!rows.length||P.local||P.reading===rows||rows.some(r=>r.hangul))return;
+ P.reading=rows;
  try{
   const dic=await getTokenizer();
-  if(P!==rehearsal||P.local)return;
-  for(let i=0;i<P.rows.length;i++){
-   const r=P.rows[i];
-   if(!r.source||!/[ぁ-ヿ一-龯]/.test(r.source))continue;
-   r.hangul=spokenHangul(dic.tokenize(r.source.replace(/昏い/g,'くらい').replace(/昏く/g,'くらく')));
+  if(P!==rehearsal||P.local||rows!==P.rows)return;
+  const readings=await dic.read(rows.map(r=>r.source));
+  if(P!==rehearsal||P.local||rows!==P.rows)return;
+  rows.forEach((r,i)=>{
+   r.hangul=readings[i]||'';
    P.cells[i].querySelector('.hangul').textContent=r.hangul;
-  }
-  centerLine(P,false)
- }catch{if(P===rehearsal&&!P.local)info(P,'발음 사전을 열 수 없어요. 발음 버튼을 껐다 켜서 다시 시도해 주세요.')}
- finally{P.reading=false}
+  });
+  centerLine(P,false);
+ }catch{if(P===rehearsal&&!P.local&&P.rows===rows)info(P,'발음 사전을 열 수 없어요. 발음 버튼을 껐다 켜서 다시 시도해 주세요.')}
+ finally{if(P.reading===rows)P.reading=null}
 }
 async function translateRows(P,clicked){
  if(P!==rehearsal||!P.meaning||P.local)return;
