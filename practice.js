@@ -157,7 +157,7 @@ function errorNote(P,msg,action=''){
 }
 function mount(P,mode,play,time,attempts=new Set(),release=''){
  const video=release||P.options.find(o=>o[0]===mode)[1];
- attempts.add(video);P.failed=false;P.ended=false;P.timerOnly=false;
+ attempts.add(video);P.failed=false;P.ended=false;P.timerOnly=false;P.started=false;
  const seq=++P.seq;
  const active=()=>P===rehearsal&&seq===P.seq;
  clearTimeout(P.watch);P.ready=false;
@@ -213,6 +213,7 @@ function mount(P,mode,play,time,attempts=new Set(),release=''){
     if(!active())return;
     showPlay(P,event.data===1);
     if(event.data===1){
+     P.started=true;
      errorNote(P,'');
      if(P.ended&&P.clip)event.target.seekTo(start,true);
      P.ended=false;
@@ -311,6 +312,9 @@ function goTo(P,t,play){
 }
 function sync(P){
  if(P!==rehearsal||!P.ready||!P.player?.getCurrentTime)return;
+ // YouTube may report a pre-roll time before the chosen video starts.
+ // The manual practice clock works independently of YouTube.
+ if(!P.timerOnly&&!P.started)return;
  const actual=Number(P.player.getCurrentTime());
  if(!Number.isFinite(actual))return;
  const start=P.clip?.start||0;

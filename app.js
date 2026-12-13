@@ -170,6 +170,15 @@ document.addEventListener('click',e=>{
  if(b.hasAttribute('data-close'))dismiss();
 });
 $('first').onclick=()=>start('01',true,true);
+if($('copyLink'))$('copyLink').onclick=async()=>{
+ const url=document.querySelector('link[rel="canonical"]').href;
+ try{
+  await navigator.clipboard.writeText(url);
+  notify('공유 링크를 복사했어요.');
+ }catch{
+  window.prompt('아래 주소를 복사해 공유하세요.',url);
+ }
+};
 $('credits').onclick=$('about').onclick=()=>{
  openPanel(head('GHOST &nbsp;/&nbsp; FAN GUIDE')+'<div class="panelBody sourceContent"><h2 id="panelTitle">셋리스트를 고른 기준</h2>'+
  '<p>2026년 12월 9일 나고야 공연의 본편 20곡과 앙코르 4곡을 순서대로 담았습니다. 내한 공연의 실제 곡순은 아직 공개되지 않았습니다.</p>'+
